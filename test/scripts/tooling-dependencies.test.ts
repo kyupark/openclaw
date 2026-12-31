@@ -771,6 +771,25 @@ console.log(findPublishedTooling({
     expect(readFileSync(rejected, "utf8")).toBe(lock);
     expect(git("worktree", "list", "--porcelain")).toContain(`worktree ${published}\n`);
     discover(replacement);
+    const oldGit = join(bin, "old-git");
+    writeFileSync(
+      oldGit,
+      `#!/bin/sh
+case "$3" in
+  --no-lazy-fetch) exit 129 ;;
+  ls-tree|ls-files)
+    test "$GIT_NO_LAZY_FETCH" = 1 && test "\${GIT_ALLOW_PROTOCOL-unset}" = "" || exit 1 ;;
+esac
+exec git "$@"
+`,
+      { mode: 0o755 },
+    );
+    fixture.env.OPENCLAW_PR_GIT = oldGit;
+    fixture.env.NODE_OPTIONS = mockDependencyInstallCapacity(root, 0);
+    git("config", "openclaw.pr.toolingRoot", published);
+    expect(publish()).toBe(replacement);
+    delete fixture.env.OPENCLAW_PR_GIT;
+    fixture.env.NODE_OPTIONS = mockDependencyInstallCapacity(root);
     if (capability.status === 0) {
       git("update-ref", "-d", "refs/remotes/origin/main");
       fixture.env.NODE_OPTIONS = mockDependencyInstallCapacity(root, 0);
@@ -822,9 +841,14 @@ console.log(findPublishedTooling({
     const scope = join(peer, "node_modules/@types");
     mkdirSync(scope);
     chmodSync(scope, 0o775);
+    writeFileSync(marker, "");
+    renameSync(rejected, `${rejected}.saved`);
     git("config", "openclaw.pr.toolingRoot", published);
     const safe = publish();
     expect(safe).toBe(`${published}-5`);
+    expect(existsSync(rejected)).toBe(false);
+    renameSync(`${rejected}.saved`, rejected);
+    writeFileSync(marker, receipt);
     expect(lstatSync(scope).mode & 0o777).toBe(0o775);
     discover(safe);
     const pointer = join(safe, ".git");

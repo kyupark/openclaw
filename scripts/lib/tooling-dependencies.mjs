@@ -155,9 +155,9 @@ export function toolingDependencyOptions(checkout, consumer, { tsx = false } = {
     ]) {
       delete gitEnv[key];
     }
-    const git = (cwd, args, timeout = 10_000) =>
+    const git = (cwd, args, timeout = 10_000, env = gitEnv) =>
       spawnSync(process.env.OPENCLAW_PR_GIT || "git", ["-C", cwd, ...args], {
-        env: gitEnv,
+        env,
         encoding: "utf8",
         maxBuffer: 16 * 1024 * 1024,
         timeout,
@@ -292,13 +292,7 @@ export function toolingDependencyOptions(checkout, consumer, { tsx = false } = {
           `${sharedPrefix}${createHash("sha256").update(`${canonical}\0${dependencies}`).digest("hex").slice(0, 16)}`,
         );
         const slot = (n) => (n === 0 ? keyed : `${keyed}-${n}`);
-        const marker = (root === keyed || root.startsWith(`${keyed}-`)) && publication(root);
-        const recovering =
-          marker &&
-          (marker.size > 0 ||
-            statSync(join(root, "node_modules/.pnpm/lock.yaml"), {
-              throwIfNoEntry: false,
-            })?.isFile());
+        const recovering = (root === keyed || root.startsWith(`${keyed}-`)) && publication(root);
         const manifests = ["package.json", "packages/markdown-core/package.json"].flatMap(
           (name) => {
             const path = join(checkout, name);
@@ -307,10 +301,11 @@ export function toolingDependencyOptions(checkout, consumer, { tsx = false } = {
               : [];
           },
         );
+        let recoveryGit = git;
         const findRegistered = (allowLegacyLauncher = false) =>
           findPublishedTooling({
             canonical,
-            git,
+            git: allowLegacyLauncher ? recoveryGit : git,
             sourceLock: lock,
             manifests,
             matches: hasBootstrap,
@@ -350,6 +345,11 @@ export function toolingDependencyOptions(checkout, consumer, { tsx = false } = {
             throw new Error(
               `Changed lockfile requires an independently installed checkout (working pnpm-lock.yaml differs from ${revision.slice(0, 12)} on refs/remotes/origin/main). If this branch did not modify pnpm-lock.yaml, run \`git fetch origin main\` and retry; otherwise run \`pnpm install --frozen-lockfile\` in this checkout or set OPENCLAW_PR_TOOLING_ROOT to an installed full checkout matching this lockfile.`,
             );
+          }
+          if (recovering && git(canonical, ["--no-lazy-fetch", "--version"]).status === 129) {
+            const offline = { ...gitEnv, GIT_ALLOW_PROTOCOL: "", GIT_NO_LAZY_FETCH: "1" };
+            recoveryGit = (cwd, args) =>
+              git(cwd, args[0] === "--no-lazy-fetch" ? args.slice(1) : args, 10_000, offline);
           }
           const ready = findPublished() ?? checkSpace(parent);
           if (ready) {
