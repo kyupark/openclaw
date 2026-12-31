@@ -234,7 +234,8 @@ struct ChatOpenRowRefreshTests {
         await model.fetchSessions(limit: nil)
         let before = await gateway.requests.count
 
-        await model.handleTransportEvent(.reconnected)?.value
+        model.applyTransportHealth(false)
+        model.applyTransportHealth(true)
         await model.reactionState.refreshTask?.value
 
         #expect(await Array(gateway.requests.dropFirst(before)) == ["50 all", "5 \(Self.open)"])
@@ -244,7 +245,8 @@ struct ChatOpenRowRefreshTests {
         try await gateway.replace(newer + (0..<5).map { try Self.row("\(Self.open)-\($0)", model: "similar") }
             + [Self.row(Self.open, model: "atlas")])
         let second = await gateway.requests.count
-        await model.handleTransportEvent(.reconnected)?.value
+        model.applyTransportHealth(false)
+        model.applyTransportHealth(true)
         await model.reactionState.refreshTask?.value
         #expect(await Array(gateway.requests.dropFirst(second)) == ["50 all", "5 \(Self.open)", "200 all"])
         #expect(model.currentSessionEntry()?.key == Self.open)
