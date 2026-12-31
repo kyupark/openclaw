@@ -82,9 +82,14 @@ export function commitSessionEntryReplacementsInDatabase(
     readValidation ??= prepareExactSessionEntryRowReads(
       database,
       input.validationKeys,
-      "full",
+      input.fieldPatch ? "list" : "full",
       undefined,
-      { includeWindowFacts: true, includeBoardPresence: true, includeMembership: true },
+      {
+        includeWindowFacts: true,
+        includeBoardPresence: true,
+        includeMembership: true,
+        includeRawDiffBaseline: input.fieldPatch?.returnBaseline,
+      },
     );
     const transactionRow = readValidation(sessionKey);
     const expectedRow = input.expectedRows.get(sessionKey);
@@ -126,6 +131,9 @@ export function commitSessionEntryReplacementsInDatabase(
   const previous = new Map<string, SessionEntry>();
   const current = new Map<string, SessionEntry>();
   const membershipInvalidatedKeys: string[] = [];
+  const patchDiffBaselines = input.fieldPatch?.returnBaseline
+    ? new Map<string, string>()
+    : undefined;
   for (const replacement of input.replacements) {
     if (changed.has(replacement.sessionKey)) {
       continue;
@@ -152,6 +160,10 @@ export function commitSessionEntryReplacementsInDatabase(
       if (!canonical || !expected || replacement.previousSessionKeys?.length) {
         throw new Error("Field-scoped session patches require an existing canonical entry");
       }
+      const baseline = canonical.row.session_diff_baseline_json;
+      if (baseline) {
+        patchDiffBaselines?.set(replacement.sessionKey, baseline);
+      }
       next = { ...canonical.entry };
       for (const field of input.fieldPatch.fields) {
         const value = replacement.entry[field];
@@ -175,6 +187,7 @@ export function commitSessionEntryReplacementsInDatabase(
       {
         ...(input.consumePendingReset ? { consumePendingReset: true } : {}),
         archiveUndo: replacement.archiveUndo,
+        metadataOnly: Boolean(input.fieldPatch),
         previousEntry: selectedBefore ?? null,
         canonicalPreviousEntry: canonical?.entry ?? null,
         canonicalPreviousRow: canonical?.row,
@@ -274,15 +287,7 @@ export function commitSessionEntryReplacementsInDatabase(
     }
   }
   return {
-    ...(input.fieldPatch
-      ? {
-          patchDiffBaselines: new Map(
-            [...current].flatMap(([key, entry]) =>
-              entry.sessionDiffBaseline ? [[key, entry.sessionDiffBaseline] as const] : [],
-            ),
-          ),
-        }
-      : {}),
+    ...(patchDiffBaselines?.size ? { patchDiffBaselines } : {}),
     pendingArchiveRecovery:
       input.checkPendingArchiveRecovery === true &&
       previous.size > 0 &&

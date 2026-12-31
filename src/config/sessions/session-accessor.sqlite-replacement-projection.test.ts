@@ -24,6 +24,7 @@ import { prepareSessionEntryReplacementPublication } from "./session-accessor.sq
 import { readSessionEntryReplacementState } from "./session-accessor.sqlite-replacement-read.js";
 import { commitSessionEntryReplacementsInDatabase } from "./session-accessor.sqlite-replacement-state.js";
 import type { SessionEntryWritePostimages } from "./session-entry-write-postimage.js";
+import { promptReport } from "./system-prompt-report.test-support.js";
 
 describe("session entry replacement compare-and-swap", () => {
   const tempDirs: string[] = [];
@@ -81,6 +82,77 @@ describe("session entry replacement compare-and-swap", () => {
     expect(
       loadSessionEntry({ storePath, sessionKey: "agent:main:payload-a" })?.skillsSnapshot?.prompt,
     ).toBe(prompt);
+  });
+
+  it.each([true, false])("patches unread=%s without decoding saved snapshots", (unread) => {
+    const { sessionKey } = scope;
+    const sessionId = "replacement-row";
+    const snapshots = {
+      skillsSnapshot: { prompt: "saved instructions ".repeat(4096), skills: [] },
+      systemPromptReport: promptReport(123, 42000, 41000),
+      sessionDiffBaseline: { version: 1 as const, sessionId, root: "/synthetic", files: [] },
+    };
+    const fieldPatch = {
+      fields: unread ? (["markedUnreadAt"] as const) : (["markedUnreadAt", "lastReadAt"] as const),
+      guardFields: ["markedUnreadAt"] as const,
+      conditionalAck: !unread,
+      returnBaseline: true,
+    };
+    const cold = new Set(Object.values(snapshots).map((value) => JSON.stringify(value)));
+    runOpenClawAgentWriteTransaction(
+      (database) => {
+        writeSessionEntry(database, sessionKey, {
+          sessionId,
+          updatedAt: 10,
+          markedUnreadAt: 20,
+          ...snapshots,
+        });
+        using parse = vi.spyOn(JSON, "parse");
+        const { entries, expectedRows } = readSessionEntryReplacementState(database, {
+          sessionKeys: [sessionKey],
+          fieldPatch,
+        });
+        const entry = entries[0]!.entry;
+        if (unread) {
+          entry.markedUnreadAt = 30;
+        } else {
+          delete entry.markedUnreadAt;
+          entry.lastReadAt = 30;
+        }
+        const postimages: SessionEntryWritePostimages = new Map();
+        const result = commitSessionEntryReplacementsInDatabase(
+          database,
+          {
+            expectedRows,
+            fieldPatch,
+            validationKeys: [sessionKey],
+            labelOwnerKeys: [],
+            replacements: [{ sessionKey, entry }],
+          },
+          () => {},
+          undefined,
+          undefined,
+          postimages,
+        );
+        const publication = prepareSessionEntryReplacementPublication(result, database, {
+          postimages,
+        });
+        expect(parse.mock.calls.filter(([text]) => cold.has(text))).toHaveLength(0);
+        for (const field of Object.keys(snapshots)) {
+          expect(entry).not.toHaveProperty(field);
+          expect(result.current.get(sessionKey)).not.toHaveProperty(field);
+        }
+        expect(publication.patchDiffBaselines?.get(sessionKey)).toBe(
+          JSON.stringify(snapshots.sessionDiffBaseline),
+        );
+        expect(publication.changedKeys).toEqual([sessionKey]);
+      },
+      { agentId: "main", path: storePath },
+    );
+    const persisted = loadSessionEntry({ ...scope, readConsistency: "latest" });
+    expect(persisted).toMatchObject({ ...snapshots, updatedAt: 10 });
+    expect(persisted?.markedUnreadAt).toBe(unread ? 30 : undefined);
+    expect(persisted?.lastReadAt).toBe(unread ? undefined : 30);
   });
 
   it("rejects a row deleted during its detached snapshot", async () => {

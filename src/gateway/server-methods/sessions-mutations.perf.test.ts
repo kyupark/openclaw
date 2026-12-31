@@ -66,6 +66,7 @@ test.for([
   { patch: { unread: false }, count: 2, stale: false, noop: false },
   { patch: { unread: false }, count: 2, stale: true, noop: false },
   { patch: { unread: false, expectedMarkedUnreadAt: 0 }, count: 1, stale: false, noop: true },
+  { patch: { unread: false, expectedMarkedUnreadAt: 1 }, count: 1, stale: false, noop: false },
 ])(
   "prepares archived metadata %j from committed state while a writer is pending",
   async ({ patch, count, stale, noop }, { signal }) => {
@@ -91,6 +92,7 @@ test.for([
           fastMode: patch.fastMode !== true,
           agentStatus: { note: "Synthetic status", expiresAt: Date.now() + 60_000 },
           skillsSnapshot,
+          systemPromptReport: promptReport(1, 30_000, 30_000),
           sessionDiffBaseline: baseline(key, "before"),
         });
       }
@@ -99,13 +101,18 @@ test.for([
       const release = createDeferredCore();
       const projected = createDeferredCore();
       const reserved = createDeferredCore();
-      let snapshotHasSkills = false;
+      const newerMessage = patch.expectedMarkedUnreadAt === 1;
+      let coldProjections = 0;
       const project = patchProjection.prepareSessionsPatchEntry;
       let projectedCount = 0;
       using projection = vi
         .spyOn(patchProjection, "prepareSessionsPatchEntry")
         .mockImplementation((input) => {
-          snapshotHasSkills = Object.hasOwn(input.existingEntry ?? {}, "skillsSnapshot");
+          for (const field of ["skillsSnapshot", "systemPromptReport", "sessionDiffBaseline"]) {
+            if (Object.hasOwn(input.existingEntry ?? {}, field)) {
+              coldProjections++;
+            }
+          }
           if (++projectedCount === count) {
             projected.resolve();
           }
@@ -130,8 +137,9 @@ test.for([
                 ...loadSessionEntry(sessionScope(key))!,
                 inputTokens: 123,
                 updatedAt: 100,
-                agentStatus: undefined,
-                lastReadAt: 77,
+                ...(newerMessage
+                  ? { lastActivityAt: 100 }
+                  : { agentStatus: undefined, lastReadAt: 77 }),
                 sessionDiffBaseline: baseline(key, "after"),
                 lifecycleRevision: stale && index === 1 ? "after" : "before",
               });
@@ -182,7 +190,22 @@ test.for([
       expect(
         reservation.mock.calls.filter((args) => args[2] === "session.entry-replacements"),
       ).toHaveLength(0);
-      expect(snapshotHasSkills).toBe(false);
+      expect(coldProjections).toBe(0);
+      if (newerMessage) {
+        expect(respond.mock.calls[0]).toMatchObject([
+          false,
+          undefined,
+          { code: "UNAVAILABLE", retryable: true },
+        ]);
+        const committed = loadSessionEntry(sessionScope(keys[0]!));
+        expect(committed).toMatchObject({
+          markedUnreadAt: 1,
+          lastActivityAt: 100,
+          agentStatus: { note: "Synthetic status" },
+        });
+        expect(committed?.lastReadAt).toBeUndefined();
+        return;
+      }
       expect(respond.mock.calls[0]?.[0]).toBe(true);
       if (count > 1) {
         expect(respond.mock.calls[0]?.[1].outcomes).toEqual(
