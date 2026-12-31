@@ -552,28 +552,32 @@ describe("sending a recalled prompt over a reply draft", () => {
     expect(host).toMatchObject(draft);
   });
 
-  it("lists models without sending the paste and keeps it on the restored draft", async () => {
-    const host = await recallAndSend("/models", {
-      "chat.send": (params: unknown) => ({
-        runId: (params as { idempotencyKey: string }).idempotencyKey,
-        status: "started",
-      }),
-    });
-    expect(findChatSendPayload(host).message).toBe("/models");
-    expect(host).toMatchObject(draft);
-  });
+  it.each(["/models", "/status", "/whoami"])(
+    "sends only %s and keeps the reply and paste on the restored draft",
+    async (command) => {
+      const host = await recallAndSend(command, {
+        "chat.send": (params: unknown) => ({
+          runId: (params as { idempotencyKey: string }).idempotencyKey,
+          status: "started",
+        }),
+      });
+      expect(findChatSendPayload(host).message).toBe(command);
+      expect(host).toMatchObject(draft);
+    },
+  );
 
-  it("sends the paste with a recalled /model prompt forwarded to the Gateway", async () => {
-    const host = await recallAndSend("/model openai/gpt-4o-mini Summarize these notes:", {
-      "chat.send": (params: unknown) => ({
-        runId: (params as { idempotencyKey: string }).idempotencyKey,
-        status: "started",
-      }),
-    });
-    expect(findChatSendPayload(host).message).toContain(
-      "/model openai/gpt-4o-mini Summarize these notes:\n\nBudget notes",
-    );
-  });
+  it.each(["/model openai/gpt-4o-mini Summarize these notes:", "/skill review"])(
+    "sends the paste with a recalled %s prompt forwarded to the Gateway",
+    async (command) => {
+      const host = await recallAndSend(command, {
+        "chat.send": (params: unknown) => ({
+          runId: (params as { idempotencyKey: string }).idempotencyKey,
+          status: "started",
+        }),
+      });
+      expect(findChatSendPayload(host).message).toContain(`${command}\n\nBudget notes`);
+    },
+  );
 
   it("restores the failed command and its reply", async () => {
     const host = await recallAndSend("/redirect correction", {

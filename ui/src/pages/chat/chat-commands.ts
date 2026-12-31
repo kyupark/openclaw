@@ -1,8 +1,11 @@
+import { builtinCommandKeepsFollowingLines } from "../../../../src/auto-reply/command-normalize-primitives.js";
+import { resolveReplyDirectiveCommand } from "../../../../src/auto-reply/reply/directive-handling.parse.js";
 import type { GatewayBrowserClient } from "../../api/gateway.ts";
 import type { ModelCatalogEntry } from "../../api/types.ts";
 import type { ApplicationGatewaySnapshot } from "../../app/gateway.ts";
 import { retryControlUiImport } from "../../app/stale-chunk-reload.ts";
 import type { ChatAttachment } from "../../lib/chat/chat-types.ts";
+import type { SlashCommandDef } from "../../lib/chat/commands.ts";
 import { formatUiError } from "../../lib/format-error.ts";
 import { readSessionMethodAccess } from "../../lib/session-method-access.ts";
 import type { SessionCapability } from "../../lib/sessions/index.ts";
@@ -133,6 +136,18 @@ export function localSlashCommandKeepsDraftInput(name: string): boolean {
     "fork",
     "clear",
   ].includes(name);
+}
+
+export function slashCommandDropsFollowingLines(
+  command: SlashCommandDef,
+  headLine: string,
+): boolean {
+  return (
+    command.source === "native" &&
+    command.key !== "new" &&
+    !builtinCommandKeepsFollowingLines(command.key, headLine) &&
+    resolveReplyDirectiveCommand(command.key) === undefined
+  );
 }
 
 export function shouldQueueLocalSlashCommand(name: string): boolean {
