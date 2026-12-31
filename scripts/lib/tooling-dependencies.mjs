@@ -134,6 +134,14 @@ export function toolingDependencyOptions(checkout, consumer, { tsx = false } = {
     return {};
   }
   let root = checkout;
+  const resolveBootstrap = (directory) => {
+    if (!tsx) {
+      return undefined;
+    }
+    const owner = qualifiedPackage(readManifest(checkout), directory, "tsx/esm", consumer);
+    const require = createRequire(join(owner, "package.json"));
+    return pathToFileURL(contained(owner, require.resolve("tsx/esm"))).href;
+  };
   try {
     const gitEnv = { ...process.env };
     for (const key of [
@@ -225,6 +233,14 @@ export function toolingDependencyOptions(checkout, consumer, { tsx = false } = {
       const lock = readFileSync(lockPath, "utf8");
       const dependencies = pnpmLockfileDocuments(lock).dependencies;
       const parent = dirname(canonical);
+      const hasBootstrap = (directory) => {
+        try {
+          resolveBootstrap(directory);
+          return true;
+        } catch {
+          return false;
+        }
+      };
       const publication = (directory) =>
         dirname(directory) === parent &&
         /^shared-pr-tooling-[a-f0-9]{16}(?:-[1-9]\d*)?$/.test(basename(directory)) &&
@@ -236,7 +252,8 @@ export function toolingDependencyOptions(checkout, consumer, { tsx = false } = {
             const admin = git(directory, ["rev-parse", "--absolute-git-dir"]);
             if (
               admin.status !== 0 ||
-              !hasSafePublishedGitMetadata(directory, admin.stdout.trim(), commonDir)
+              !hasSafePublishedGitMetadata(directory, admin.stdout.trim(), commonDir) ||
+              !hasBootstrap(directory)
             ) {
               return false;
             }
@@ -290,11 +307,18 @@ export function toolingDependencyOptions(checkout, consumer, { tsx = false } = {
               : [];
           },
         );
-        const findRegistered = () =>
-          findPublishedTooling({ canonical, git, sourceLock: lock, manifests });
+        const findRegistered = (allowLegacyLauncher = false) =>
+          findPublishedTooling({
+            canonical,
+            git,
+            sourceLock: lock,
+            manifests,
+            matches: hasBootstrap,
+            allowLegacyLauncher,
+          });
         const findPublished = (direct) =>
           recovering
-            ? findRegistered()
+            ? findRegistered(true)
             : findPublishedTooling({ canonical, commonDir, git, key: keyed, matches, direct });
         const checkSpace = (directory) => {
           try {
@@ -327,7 +351,7 @@ export function toolingDependencyOptions(checkout, consumer, { tsx = false } = {
               `Changed lockfile requires an independently installed checkout (working pnpm-lock.yaml differs from ${revision.slice(0, 12)} on refs/remotes/origin/main). If this branch did not modify pnpm-lock.yaml, run \`git fetch origin main\` and retry; otherwise run \`pnpm install --frozen-lockfile\` in this checkout or set OPENCLAW_PR_TOOLING_ROOT to an installed full checkout matching this lockfile.`,
             );
           }
-          const ready = (!recovering && findPublished()) || checkSpace(parent);
+          const ready = findPublished() ?? checkSpace(parent);
           if (ready) {
             return ready;
           }
@@ -417,7 +441,7 @@ export function toolingDependencyOptions(checkout, consumer, { tsx = false } = {
                 timeout: 600_000,
               },
             );
-            if (installed.status !== 0 || !matches(staging)) {
+            if (installed.status !== 0 || !matches(staging) || !hasBootstrap(staging)) {
               remove(staging);
               throw new Error("Shared tooling installation failed.");
             }
@@ -566,12 +590,7 @@ console.log(JSON.stringify({ platform: process.platform, arch: process.arch, mod
   hook.searchParams.set("root", root);
   hook.searchParams.set("checkout", checkout);
   hook.searchParams.set("consumer", consumer);
-  let tsxImport;
-  if (tsx) {
-    const directory = qualifiedPackage(readManifest(checkout), root, "tsx/esm", consumer);
-    const require = createRequire(join(directory, "package.json"));
-    tsxImport = pathToFileURL(contained(directory, require.resolve("tsx/esm"))).href;
-  }
+  const tsxImport = resolveBootstrap(root);
   console.error(`[${consumer}] resolving missing packages from scripts/pr tooling root ${root}`);
   return { execArgv: ["--import", hook.href], ...(tsxImport ? { tsxImport } : {}) };
 }

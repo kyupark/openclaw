@@ -54,6 +54,7 @@ export function findPublishedTooling({
   key,
   matches,
   sourceLock,
+  allowLegacyLauncher = false,
   manifests = [],
   workspaces = manifests.flatMap((source) => {
     const manifest = JSON.parse(source);
@@ -177,20 +178,23 @@ export function findPublishedTooling({
         continue;
       }
       if (automatic) {
-        const receipt = JSON.parse(readFileSync(marker, "utf8"));
-        if (
-          receipt.version !== 1 ||
-          receipt.key !== expectedKey ||
-          receipt.sourceLock !== sourceDigest ||
-          receipt.installedLock !== installedDigest ||
-          !isDeepStrictEqual(receipt.runtime, {
-            platform: process.platform,
-            arch: process.arch,
-            modules: process.versions.modules,
-            node: process.version,
-          })
-        ) {
-          continue;
+        const rawReceipt = readFileSync(marker, "utf8");
+        if (rawReceipt !== "" || !allowLegacyLauncher || !matches) {
+          const receipt = JSON.parse(rawReceipt);
+          if (
+            receipt.version !== 1 ||
+            receipt.key !== expectedKey ||
+            receipt.sourceLock !== sourceDigest ||
+            receipt.installedLock !== installedDigest ||
+            !isDeepStrictEqual(receipt.runtime, {
+              platform: process.platform,
+              arch: process.arch,
+              modules: process.versions.modules,
+              node: process.version,
+            })
+          ) {
+            continue;
+          }
         }
         const lock = join(candidate, "node_modules/.pnpm/lock.yaml");
         const source = join(candidate, "pnpm-lock.yaml");
@@ -218,7 +222,7 @@ export function findPublishedTooling({
         }
         if (
           !readFileSync(lock).equals(installedBytes) ||
-          receipt.sourceLock !== hash(readFileSync(source))
+          sourceDigest !== hash(readFileSync(source))
         ) {
           continue;
         }

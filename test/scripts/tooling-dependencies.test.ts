@@ -778,6 +778,23 @@ console.log(findPublishedTooling({
       expect(publish()).toBe(replacement);
       discover(replacement);
       git("update-ref", "refs/remotes/origin/main", "HEAD");
+      const peerMarker = join(replacement, ".openclaw-shared-tooling");
+      const peerReceipt = readFileSync(peerMarker);
+      writeFileSync(peerMarker, "");
+      git("config", "openclaw.pr.toolingRoot", published);
+      expect(publish()).toBe(replacement);
+      expect(readFileSync(peerMarker, "utf8")).toBe("");
+      discover("undefined");
+      writeFileSync(peerMarker, peerReceipt);
+      chmodSync(rejected, 0o644);
+      writeFileSync(marker, "");
+      const bootstrap = join(replacement, "node_modules/tsx");
+      rmSync(bootstrap);
+      git("config", "openclaw.pr.toolingRoot", other);
+      expect(publish()).toBe(published);
+      symlinkSync(".pnpm/tsx", bootstrap, "dir");
+      writeFileSync(marker, receipt);
+      chmodSync(rejected, 0o664);
       fixture.env.NODE_OPTIONS = mockDependencyInstallCapacity(root);
     }
     let peer = replacement;
